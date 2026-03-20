@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>GammaDesk — Options Terminal</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'JetBrains Mono',monospace;background:#fff;color:#0f172a;font-size:12px;overflow:hidden;height:100vh}
+button,input,select{font-family:inherit;cursor:pointer}
+::-webkit-scrollbar{width:5px}::-webkit-scrollbar-track{background:#f1f5f9}::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:3px}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useCallback } = React;
+
+const UW = "https://api.unusualwhales.com";
+const TICKERS = ["SPX","SPY","QQQ","NVDA","TSLA"];
+const QUICK = ["AAPL","MSFT","AMZN","META","GOOG","NFLX","AMD","PLTR","COIN","MSTR","SMCI","ARM","SOFI","RIVN","BABA"];
+const DTE_OPTS = [{l:"ALL",v:null},{l:"0DTE",v:0},{l:"≤1D",v:1},{l:"≤2D",v:2},{l:"≤3D",v:3},{l:"≤5D",v:5}];
+
+async function uw(ep,key){const r=await fetch(UW+ep,{headers:{Authorization:"Bearer "+key,Accept:"application/json"}});if(!r.ok)throw new Error(""+r.status);return r.json();}
+function fN(n){if(!n||isNaN(n))return"$0";var a=Math.abs(n);if(a>=1e9)return(n<0?"-":"")+"$"+(a/1e9).toFixed(1)+"B";if(a>=1e6)return(n<0?"-":"")+"$"+(a/1e6).toFixed(1)+"M";if(a>=1e3)return(n<0?"-":"")+"$"+(a/1e3).toFixed(1)+"K";return(n<0?"-":"")+"$"+a.toFixed(0);}
+function fP(n){if(!n)return"$0";var a=Math.abs(n);if(a>=1e6)return"$"+(a/1e6).toFixed(1)+"M";if(a>=1e3)return"$"+(a/1e3).toFixed(0)+"K";return"$"+Math.round(a);}
+function fp(n){return n?n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}):"—";}
+function cdte(e){if(!e)return 999;var x=new Date(e),n=new Date();x.setHours(0,0,0,0);n.setHours(0,0,0,0);return Math.max(0,Math.round((x-n)/864e5));}
+
+function demoGex(spot,n,step,tk){
+  var seed=(tk||"X").split("").reduce(function(a,c){return a+c.charCodeAt(0);},0);
+  var scale=spot>1000?1:spot>100?0.3:0.1;
+  var d=[];
+  for(var i=0;i<n;i++){
+    var strike=Math.round(spot+(n/2-i)*step);
+    var x=(i/n)*Math.PI*2;
+    var gex=Math.round(Math.sin(x+seed*0.1)*25000*scale*(1+Math.cos(x*0.7+seed*0.3)*0.5)+Math.sin(strike*seed*0.001)*5000*scale);
+    d.push({strike:strike,gex:gex,pct:Math.round(Math.sin(x+seed*0.2)*15)});
+  }
+  return d.sort(function(a,b){return b.strike-a.strike;});
+}
+
+function gexStyle(v,isKing,isSpot){
+  var a=Math.abs(v),bg="transparent",color="#94a3b8";
+  if(v>0){if(a>100000){bg="rgba(22,163,74,.45)";color="#15803d";}else if(a>50000){bg="rgba(22,163,74,.28)";color="#16a34a";}else if(a>10000){bg="rgba(22,163,74,.14)";color="#22c55e";}else if(a>1000){bg="rgba(22,163,74,.06)";color="#64748b";}}
+  else if(v<0){if(a>100000){bg="rgba(220,38,38,.45)";color="#b91c1c";}else if(a>50000){bg="rgba(220,38,38,.28)";color="#dc2626";}else if(a>10000){bg="rgba(220,38,38,.14)";color="#ef4444";}else if(a>1000){bg="rgba(220,38,38,.06)";color="#64748b";}}
+  if(isKing){bg="rgba(217,119,6,.35)";color="#92400e";}
+  return{background:bg,color:color,fontWeight:isKing?700:600,outline:isSpot?"2px solid #d97706":"none",outlineOffset:"-1px",padding:"2px 6px",fontSize:10,textAlign:"right",borderRadius:3,whiteSpace:"nowrap"};
+}
+
+function rowBg(strike,spot,king){
+  if(!spot)return{};
+  var s=strike>1000?4:0.7;
+  if(Math.abs(strike-spot)<s)return{background:"rgba(217,119,6,.12)"};
+  if(strike===king)return{background:"rgba(217,119,6,.07)"};
+  if(strike>spot)return{background:"rgba(124,58,237,.05)"};
+  return{background:"rgba(220,38,38,.04)"};
+}
+
+function App(){
+  var [apiKey,setApiKey]=useState("");
+  var [keyInput,setKeyInput]=useState("");
+  var [status,setStatus]=useState("off");
+  var [modal,setModal]=useState(false);
+  var [tab,setTab]=useState("Trinity");
+  var [ftab,setFtab]=useState("Flow");
+  var [dte,setDte]=useState(null);
+  var [active,setActive]=useState("SPX");
+  var [tri,setTri]=useState(["SPX","SPY","QQQ"]);
+  var [px,setPx]=useState({SPX:{p:6578,pv:6632,c:-0.81},SPY:{p:657,pv:662,c:-0.76},QQQ:{p:589,pv:594,c:-0.84},NVDA:{p:178,pv:180,c:-1.11},TSLA:{p:381,pv:390,c:-2.31},VIX:{p:25.83,pv:23.51,c:9.87}});
+  var [gex,setGex]=useState(function(){return{SPX:demoGex(6578,40,5,"SPX"),SPY:demoGex(657,40,1,"SPY"),QQQ:demoGex(589,30,1,"QQQ"),NVDA:demoGex(178,30,1,"NVDA"),TSLA:demoGex(381,30,1,"TSLA")};});
+  var [gexSt,setGexSt]=useState({});
+  var [flow,setFlow]=useState([]);
+  var [tide,setTide]=useState(null);
+  var [cd,setCd]=useState(30);
+  var [live,setLive]=useState(false);
+  var [lu,setLu]=useState(null);
+  var [err,setErr]=useState("");
+  var [stk,setStk]=useState("");
+  var [sres,setSres]=useState([]);
+  var [sinfo,setSinfo]=useState(null);
+  var [sload,setSload]=useState(false);
+
+  var connect=useCallback(async function(){
+    if(!keyInput||keyInput.length<8){setErr("Invalid API key");return;}
+    setStatus("...");setErr("");
+    try{var r=await uw("/api/market/market-tide",keyInput);setApiKey(keyInput);setStatus("on");setLive(true);setModal(false);setTide(r.data||r);}
+    catch(e){setStatus("err");setErr(e.message.includes("401")?"Invalid API key":"Failed: "+e.message);}
+  },[keyInput]);
+
+  var fetchAll=useCallback(async function(){
+    if(!apiKey)return;
+    console.log("═══ Fetching ═══");
+    var np={...px};
+    for(var i=0;i<TICKERS.length;i++){var t=TICKERS[i];
+      try{var s=await uw("/api/stock/"+t+"/stock-state",apiKey);var d=s.data||s;if(d){var p=parseFloat(d.last_price||d.price||d.close||0);var pv=parseFloat(d.prev_close||d.previous_close||0);if(p>0)np[t]={p:p,pv:pv||p,c:pv?(p-pv)/pv*100:parseFloat(d.change_percent||0)};}}catch(e){}
+    }
+    // VIX via Claude
+    try{var vr=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:"claude-sonnet-4-20250514",max_tokens:100,messages:[{role:"user",content:"Current VIX index price? Reply ONLY JSON: {\"vix\":NUMBER,\"prev\":NUMBER}"}],tools:[{type:"web_search_20250305",name:"web_search"}]})});
+      var vd=await vr.json();var vt=(vd.content||[]).map(function(i){return i.text||"";}).join("");var vm=vt.match(/\{[^}]+\}/);
+      if(vm){var vp=JSON.parse(vm[0]);if(vp.vix>5&&vp.vix<100)np.VIX={p:vp.vix,pv:vp.prev||23.5,c:((vp.vix-(vp.prev||23.5))/(vp.prev||23.5))*100};}
+    }catch(e){console.log("[VIX]",e);}
+    // Try UW spike too
+    try{var sp=await uw("/api/market/spike",apiKey);var sd=sp.data||sp;var sv=parseFloat(sd.current_value||sd.vix||sd.value||0);if(sv>5&&sv<100&&!np.VIX.p)np.VIX={p:sv,pv:23.5,c:(sv-23.5)/23.5*100};}catch(e){}
+    setPx(np);
+
+    // GEX
+    var ng={...gex};var ns={...gexSt};
+    var tks=[...new Set(tri.concat([active]))];
+    for(var j=0;j<tks.length;j++){var tk=tks[j];
+      var alts=tk==="SPX"?["SPX","SPXW"]:[tk];var found=false;
+      for(var k=0;k<alts.length;k++){if(found)break;var alt=alts[k];
+        try{var g=await uw("/api/stock/"+alt+"/spot-exposures/strike",apiKey);var rows=g.data||g||[];
+          if(Array.isArray(rows)&&rows.length>0){
+            console.log("[GEX "+tk+"→"+alt+"] "+rows.length+" rows",rows[0]);
+            var parsed=rows.map(function(r){var strike=parseFloat(r.strike||r.strike_price||0);var cg=parseFloat(r.call_gamma_oi||r.call_gex||r.call_gamma||r.call_component||0);var pg=parseFloat(r.put_gamma_oi||r.put_gex||r.put_gamma||r.put_component||0);return{strike:strike,gex:cg-pg,pct:0};}).filter(function(r){return r.strike>0;});
+            if(parsed.length>0){ng[tk]=parsed;ns[tk]="✓"+alt+"("+parsed.length+")";found=true;}
+          }
+        }catch(e){console.log("[GEX "+alt+"]",e.message);}
+      }
+      if(!found){var sp2=np[tk]?np[tk].p:0;if(sp2){ng[tk]=demoGex(sp2,40,tk==="SPX"||tk==="SPXW"?5:1,tk);}ns[tk]="demo";}
+    }
+    setGex(ng);setGexSt(ns);
+
+    // Flow
+    try{var f=await uw("/api/option-trades/flow-alerts",apiKey);var arr=f.data||f||[];
+      if(Array.isArray(arr)&&arr.length>0){
+        setFlow(arr.slice(0,30).map(function(a){var ex=a.expires||a.expiration_date||a.expiration||"";
+          return{ty:(a.put_call||a.option_type||"CALL").toUpperCase().indexOf("P")>=0?"PUT":"CALL",tk:a.ticker_symbol||a.ticker||"???",st:parseFloat(a.strike_price||a.strike||0),ex:ex,pr:parseFloat(a.total_premium||a.premium||0),px:parseFloat(a.price||a.fill_price||0),tm:a.executed_at?new Date(a.executed_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"—",dt:cdte(ex)};}));
+      }
+    }catch(e){}
+    try{var td=await uw("/api/market/market-tide",apiKey);setTide(td.data||td);}catch(e){}
+    setLu(new Date());
+  },[apiKey,tri,active,gex,gexSt,px]);
+
+  useEffect(function(){if(apiKey&&live)fetchAll();},[apiKey]);
+  useEffect(function(){var t=setInterval(function(){setCd(function(c){if(c<=1){if(apiKey&&live)fetchAll();return 30;}return c-1;});},1000);return function(){clearInterval(t);};},[apiKey,live,fetchAll]);
+
+  // Search
+  var search=useCallback(async function(ticker){
+    if(!ticker)return;ticker=ticker.toUpperCase().trim();
+    setStk(ticker);setSres([]);setSinfo(null);setSload(true);setTab("Scanner");
+    if(!apiKey){setSload(false);setErr("Connect API first");return;}
+    try{var s=await uw("/api/stock/"+ticker+"/stock-state",apiKey);var d=s.data||s;if(d)setSinfo({price:parseFloat(d.last_price||d.price||0),change:parseFloat(d.change_percent||0)});}catch(e){}
+    try{var f=await uw("/api/stock/"+ticker+"/flow-alerts",apiKey);var arr=f.data||f||[];
+      if(Array.isArray(arr)&&arr.length>0){setSres(arr.slice(0,40).map(function(a){var ex=a.expires||a.expiration_date||"";return{ty:(a.put_call||"CALL").toUpperCase().indexOf("P")>=0?"PUT":"CALL",st:parseFloat(a.strike_price||a.strike||0),ex:ex,pr:parseFloat(a.total_premium||a.premium||0),px:parseFloat(a.price||0),tm:a.executed_at?new Date(a.executed_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"—",dt:cdte(ex)};}));}
+    }catch(e){
+      try{var f2=await uw("/api/option-trades/flow-alerts?ticker_symbol="+ticker,apiKey);var arr2=f2.data||f2||[];
+        if(Array.isArray(arr2))setSres(arr2.slice(0,40).map(function(a){var ex=a.expires||a.expiration_date||"";return{ty:(a.put_call||"CALL").toUpperCase().indexOf("P")>=0?"PUT":"CALL",st:parseFloat(a.strike_price||0),ex:ex,pr:parseFloat(a.total_premium||0),px:parseFloat(a.price||0),tm:"—",dt:cdte(ex)};}));
+      }catch(e2){}
+    }
+    setSload(false);
+  },[apiKey]);
+
+  // Computed
+  function getStrikes(tk){
+    var arr=gex[tk]||[];var spot=px[tk]?px[tk].p:0;
+    if(!spot||!arr.length)return arr.slice(0,50);
+    var step=tk==="SPX"||tk==="SPXW"?5:1;var range=tk==="SPX"||tk==="SPXW"?150:30;
+    var rs=Math.round(spot/step)*step;
+    var out=arr.filter(function(d){return d.strike>=rs-range&&d.strike<=rs+range;}).sort(function(a,b){return b.strike-a.strike;});
+    if(out.length<3){var ng=demoGex(rs,40,step,tk);setGex(function(prev){var n={...prev};n[tk]=ng;return n;});return ng;}
+    return out.slice(0,50);
+  }
+  function getKing(strikes){var m=0,k=0;strikes.forEach(function(d){if(Math.abs(d.gex)>m){m=Math.abs(d.gex);k=d.strike;}});return k;}
+  var curTide=(function(){if(tide){var d=Array.isArray(tide)?tide[tide.length-1]:tide;var nc=parseFloat(d.net_call_premium||0),np2=parseFloat(d.net_put_premium||0);if(nc||np2)return nc>np2?"BULLISH":"BEARISH";}var pp=px[active];return pp&&pp.c>0.3?"BULLISH":pp&&pp.c<-0.3?"BEARISH":"NEUTRAL";})();
+  var tideCol=curTide==="BULLISH"?"#16a34a":curTide==="BEARISH"?"#dc2626":"#2563eb";
+  var fflow=dte!==null?flow.filter(function(f){return dte===0?f.dt===0:f.dt<=dte;}):flow;
+
+  return (
+    <div style={{background:"#fff",color:"#0f172a",fontSize:12,overflow:"hidden",height:"100vh"}}>
+
+      {/* MODAL */}
+      {modal&&<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.4)",zIndex:100,display:"flex",alignItems:"center",justifyContent:"center"}} onClick={function(){setModal(false);}}>
+        <div style={{background:"#fff",borderRadius:16,padding:28,width:460,maxWidth:"92vw",border:"1px solid #e2e8f0",boxShadow:"0 20px 60px rgba(0,0,0,.15)"}} onClick={function(e){e.stopPropagation();}}>
+          <div style={{fontSize:18,fontWeight:700,marginBottom:20}}>🐋 Unusual Whales API</div>
+          <div style={{display:"flex",gap:8,marginBottom:14}}>
+            <input type="password" placeholder="Paste UW API key..." value={keyInput} onChange={function(e){setKeyInput(e.target.value);}} onKeyDown={function(e){if(e.key==="Enter")connect();}}
+              style={{flex:1,padding:"8px 12px",background:"#f1f5f9",border:"1px solid #e2e8f0",borderRadius:8,color:"#0f172a",fontSize:12,outline:"none"}}/>
+            <button onClick={connect} style={{padding:"8px 18px",borderRadius:8,border:"none",background:"linear-gradient(135deg,#2563eb,#7c3aed)",color:"#fff",fontWeight:700,fontSize:12}}>Connect</button>
+          </div>
+          <div style={{display:"flex",alignItems:"center",gap:8,padding:8,borderRadius:8,background:"#f1f5f9",marginBottom:10}}>
+            <div style={{width:8,height:8,borderRadius:"50%",background:status==="on"?"#16a34a":status==="err"?"#dc2626":"#94a3b8"}}/>
+            <span style={{fontSize:11,fontWeight:600,color:status==="on"?"#16a34a":status==="err"?"#dc2626":"#94a3b8"}}>{status==="on"?"Connected":status==="err"?"Failed":"Disconnected"}</span>
+          </div>
+          {err&&<div style={{fontSize:10,color:"#dc2626",padding:"6px 10px",background:"#fee2e2",borderRadius:6,marginBottom:10}}>{err}</div>}
+          {Object.keys(gexSt).length>0&&<div style={{fontSize:9,color:"#64748b",lineHeight:1.6}}>{Object.entries(gexSt).map(function(e){return <span key={e[0]} style={{marginRight:8}}>{e[0]}:<span style={{color:e[1][0]==="✓"?"#16a34a":"#d97706"}}>{e[1]}</span></span>;})}</div>}
+        </div>
+      </div>}
+
+      {/* HEADER */}
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"5px 14px",borderBottom:"1px solid #e2e8f0",background:"#0f172a"}}>
+        <div style={{display:"flex",alignItems:"center",gap:12}}>
+          <div style={{display:"flex",alignItems:"center",gap:6}}>
+            <div style={{width:22,height:22,borderRadius:5,background:"linear-gradient(135deg,#3b82f6,#7c3aed)",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:700,fontSize:11,color:"#fff"}}>G</div>
+            <div style={{fontWeight:700,fontSize:12,letterSpacing:1,color:"#fff"}}>GammaDesk</div>
+          </div>
+          <div style={{display:"flex",gap:3}}>{TICKERS.map(function(t){return <button key={t} onClick={function(){setActive(t);}} style={{padding:"3px 12px",borderRadius:16,border:"none",fontSize:11,fontWeight:600,background:active===t?"#3b82f6":"#334155",color:active===t?"#fff":"#94a3b8"}}>{t}</button>;})}</div>
+        </div>
+        <div style={{display:"flex",alignItems:"center",gap:6}}>
+          {lu&&<span style={{fontSize:8,color:"#94a3b8"}}>{lu.toLocaleTimeString()}</span>}
+          <span style={{color:"#94a3b8",fontSize:10}}>{cd}s</span>
+          <button onClick={function(){apiKey?fetchAll():setModal(true);}} style={{padding:"3px 10px",borderRadius:5,border:"1px solid #3b82f6",background:"transparent",color:"#3b82f6",fontSize:10,fontWeight:600}}>↻</button>
+          <button onClick={function(){setModal(true);}} style={{padding:"3px 10px",borderRadius:5,border:"none",fontSize:9,fontWeight:700,background:status==="on"?"rgba(34,197,94,.2)":"rgba(124,58,237,.2)",color:status==="on"?"#22c55e":"#a78bfa"}}>🔑 {status==="on"?"Live":"API"}</button>
+        </div>
+      </div>
+
+      {/* TAPE */}
+      <div style={{display:"flex",gap:14,padding:"5px 14px",borderBottom:"1px solid #e2e8f0",background:"#f8fafc",overflowX:"auto",alignItems:"center"}}>
+        {TICKERS.concat(["VIX"]).map(function(t){var p=px[t],chg=p?p.c:0,cl=chg>0?"#16a34a":chg<0?"#dc2626":"#64748b";
+          return <div key={t} style={{display:"flex",alignItems:"center",gap:4,whiteSpace:"nowrap"}}>
+            <span style={{fontWeight:700,fontSize:10,color:t==="VIX"?"#7c3aed":""}}>{t}</span>
+            <span style={{color:cl,fontWeight:600,fontSize:10}}>{fp(p?p.p:0)}</span>
+            <span style={{color:cl,fontSize:9}}>{chg>0?"+":""}{chg.toFixed(2)}%</span>
+          </div>;})}
+        <div style={{marginLeft:"auto",display:"flex",alignItems:"center",gap:4}}>
+          <span style={{color:"#94a3b8",fontSize:9}}>Tide</span>
+          <span style={{fontWeight:700,color:tideCol,fontSize:11}}>{curTide}</span>
+        </div>
+      </div>
+
+      {/* DTE */}
+      <div style={{display:"flex",alignItems:"center",gap:5,padding:"5px 14px",borderBottom:"1px solid #e2e8f0",flexWrap:"wrap"}}>
+        <span style={{fontSize:9,color:"#94a3b8",letterSpacing:1.5,fontWeight:600}}>DTE</span>
+        {DTE_OPTS.map(function(d){return <button key={d.l} onClick={function(){setDte(d.v);}} style={{padding:"3px 12px",borderRadius:16,border:"none",fontSize:11,fontWeight:600,background:dte===d.v?"#2563eb":"#e2e8f0",color:dte===d.v?"#fff":"#64748b"}}>{d.l}</button>;})}
+        <span style={{marginLeft:6,fontSize:9,display:"flex",gap:6,alignItems:"center"}}>
+          <span style={{display:"inline-flex",alignItems:"center",gap:2}}><span style={{width:8,height:8,background:"rgba(124,58,237,.12)",border:"1px solid #7c3aed",borderRadius:2}}/><span style={{color:"#7c3aed"}}>↑Up</span></span>
+          <span style={{display:"inline-flex",alignItems:"center",gap:2}}><span style={{width:8,height:8,background:"rgba(220,38,38,.08)",border:"1px solid #dc2626",borderRadius:2}}/><span style={{color:"#dc2626"}}>↓Dn</span></span>
+        </span>
+      </div>
+
+      {/* MAIN */}
+      <div style={{display:"flex",height:"calc(100vh - 100px)"}}>
+        <div style={{flex:1,overflowY:"auto",overflowX:"auto"}}>
+          {/* Tabs */}
+          <div style={{display:"flex",borderBottom:"1px solid #e2e8f0",padding:"0 6px",background:"#f8fafc"}}>
+            {["Trinity","Heatseeker","GEX Chart","Scanner"].map(function(tb){return <button key={tb} onClick={function(){setTab(tb);}} style={{padding:"7px 12px",border:"none",background:"transparent",fontSize:11,fontWeight:tab===tb?600:400,color:tab===tb?"#0f172a":"#94a3b8",borderBottom:"2px solid "+(tab===tb?"#2563eb":"transparent"),fontFamily:"inherit"}}>{tb}</button>;})}
+          </div>
+
+          {/* TRINITY */}
+          {tab==="Trinity"&&<div style={{display:"flex"}}>
+            {tri.map(function(tk,ci){
+              var spot=px[tk]?px[tk].p:0;var chg=px[tk]?px[tk].c:0;
+              var strikes=getStrikes(tk);var king=getKing(strikes);
+              var isLive=(gexSt[tk]||"")[0]==="✓";
+              return <div key={tk+ci} style={{flex:1,borderRight:"1px solid #e2e8f0",minWidth:220}}>
+                <div style={{padding:"6px 10px",borderBottom:"1px solid #e2e8f0",background:"#f8fafc"}}>
+                  <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+                    <select value={tk} onChange={function(e){var n=[...tri];n[ci]=e.target.value;setTri(n);}} style={{background:"#fff",border:"1px solid #e2e8f0",borderRadius:6,padding:"2px 6px",fontSize:11,fontWeight:700}}>
+                      {["SPX","SPXW","SPY","QQQ","NVDA","TSLA"].map(function(o){return <option key={o}>{o}</option>;})}
+                    </select>
+                    <span style={{fontSize:7,padding:"1px 5px",borderRadius:4,background:isLive?"#dcfce7":"#fef3c7",color:isLive?"#16a34a":"#d97706"}}>{isLive?"LIVE":"DEMO"}</span>
+                  </div>
+                  <div style={{display:"flex",alignItems:"baseline",gap:6,marginTop:3}}>
+                    <span style={{fontSize:15,fontWeight:700}}>{fp(spot)}</span>
+                    <span style={{fontSize:11,color:chg>0?"#16a34a":"#dc2626",fontWeight:600}}>{chg>0?"+":""}{chg.toFixed(2)}%</span>
+                  </div>
+                  <div style={{display:"flex",alignItems:"center",gap:3,marginTop:2}}>
+                    <span style={{width:7,height:7,borderRadius:"50%",background:"#d97706"}}/>
+                    <span style={{fontSize:9,color:"#64748b"}}>King {king?king.toLocaleString():"—"}</span>
+                  </div>
+                </div>
+                {strikes.map(function(d,i){
+                  var isSp=spot>0&&Math.abs(d.strike-spot)<(tk==="SPX"||tk==="SPXW"?4:0.7);
+                  var isK=d.strike===king;
+                  return <div key={i} style={{display:"flex",alignItems:"center",borderBottom:"1px solid #f1f5f9",...rowBg(d.strike,spot,king)}}>
+                    <div style={{minWidth:55,textAlign:"right",padding:"3px 6px 3px 2px",fontSize:10,fontWeight:isSp||isK?700:400,color:isSp?"#d97706":isK?"#b45309":d.strike>spot?"#7c3aed":"#dc2626"}}>
+                      {isSp&&<span style={{fontSize:7,marginRight:1}}>▸</span>}{d.strike.toLocaleString()}
+                    </div>
+                    {d.pct&&Math.abs(d.pct)>3?<div style={{width:34,textAlign:"center"}}><span style={{fontSize:9,padding:"1px 4px",borderRadius:3,fontWeight:700,background:d.pct>0?"#dcfce7":"#fee2e2",color:d.pct>0?"#16a34a":"#dc2626"}}>{d.pct>0?"+":""}{d.pct}%</span></div>:<div style={{width:34}}/>}
+                    <div style={{flex:1,padding:"2px 8px 2px 4px"}}><div style={gexStyle(d.gex||0,isK,isSp)}>{fN(d.gex||0)}</div></div>
+                  </div>;
+                })}
+              </div>;
+            })}
+          </div>}
+
+          {/* HEATSEEKER */}
+          {tab==="Heatseeker"&&(function(){
+            var strikes=getStrikes(active);var spot=px[active]?px[active].p:0;var king=getKing(strikes);
+            var mx=1;strikes.forEach(function(d){var a=Math.abs(d.gex||0);if(a>mx)mx=a;});
+            return <div style={{padding:"8px 14px"}}>{strikes.map(function(d,i){
+              var isSp=spot&&Math.abs(d.strike-spot)<(active==="SPX"?4:0.7);var isK=d.strike===king;
+              var w=Math.max(Math.abs(d.gex||0)/mx*100,1);var pos=(d.gex||0)>=0;
+              return <div key={i} style={{display:"flex",alignItems:"center",height:22,borderBottom:"1px solid #f1f5f9",...rowBg(d.strike,spot,king)}}>
+                <div style={{width:52,textAlign:"right",paddingRight:5,fontSize:10,fontWeight:isSp||isK?700:400,color:isSp?"#d97706":isK?"#b45309":d.strike>spot?"#7c3aed":"#dc2626"}}>{d.strike.toLocaleString()}</div>
+                <div style={{flex:1,padding:"0 8px"}}><div style={{height:16,borderRadius:3,width:w+"%",minWidth:4,background:isK?"linear-gradient(90deg,#f59e0b88,#f59e0b)":pos?"linear-gradient(90deg,#16a34a20,#16a34a80)":"linear-gradient(90deg,#dc262680,#dc262620)",position:"relative"}}><span style={{position:"absolute",right:4,top:"50%",transform:"translateY(-50%)",fontSize:8,fontWeight:600,color:"#1e293b",whiteSpace:"nowrap"}}>{fN(d.gex||0)}</span></div></div>
+              </div>;
+            })}</div>;
+          })()}
+
+          {/* GEX CHART */}
+          {tab==="GEX Chart"&&(function(){
+            var strikes=getStrikes(active);var mxN=1;strikes.forEach(function(d){var a=Math.abs(d.gex||0);if(a>mxN)mxN=a;});
+            var n=Math.min(strikes.length,30);
+            return <div style={{padding:14}}><div style={{background:"#f8fafc",borderRadius:10,border:"1px solid #e2e8f0",padding:18}}>
+              <svg viewBox="0 0 600 260" style={{width:"100%"}}>
+                {strikes.slice(0,n).map(function(d,i){var x=40+(i/(n-1||1))*540;var v=d.gex||0;var ht=Math.max(Math.abs(v)/mxN*170,2);var col=v>=0?"#16a34a":"#dc2626";
+                  return <g key={i}><rect x={x-8} y={v>=0?220-ht:220} width={16} height={ht} fill={col+"30"} stroke={col} strokeWidth={1} rx={2}/>{i%3===0&&<text x={x} y={252} fill="#94a3b8" fontSize={7} textAnchor="middle">{d.strike}</text>}</g>;})}
+                <line x1={40} y1={220} x2={580} y2={220} stroke="#e2e8f0" strokeWidth={1}/>
+              </svg></div></div>;
+          })()}
+
+          {/* SCANNER + SEARCH */}
+          {tab==="Scanner"&&<div style={{padding:14}}>
+            {/* Search bar */}
+            <div style={{display:"flex",gap:8,marginBottom:12}}>
+              <input type="text" placeholder="Search ticker (AAPL, META, AMD...)" value={stk} onChange={function(e){setStk(e.target.value.toUpperCase());}} onKeyDown={function(e){if(e.key==="Enter")search(stk);}}
+                style={{flex:1,padding:"8px 12px",background:"#f1f5f9",border:"1px solid #e2e8f0",borderRadius:8,color:"#0f172a",fontSize:12,fontWeight:600,outline:"none",textTransform:"uppercase"}}/>
+              <button onClick={function(){search(stk);}} style={{padding:"8px 16px",borderRadius:8,border:"none",background:"#2563eb",color:"#fff",fontWeight:700,fontSize:11,whiteSpace:"nowrap"}}>🔍 Search</button>
+            </div>
+            {/* Quick buttons */}
+            <div style={{display:"flex",gap:4,marginBottom:12,flexWrap:"wrap"}}>
+              <span style={{fontSize:9,color:"#94a3b8",padding:"4px 0"}}>Quick:</span>
+              {QUICK.map(function(t){return <button key={t} onClick={function(){search(t);}} style={{padding:"3px 8px",borderRadius:12,border:"1px solid #e2e8f0",background:stk===t?"#2563eb":"#fff",color:stk===t?"#fff":"#64748b",fontSize:9,fontWeight:600}}>{t}</button>;})}
+            </div>
+            {/* Results */}
+            {sload&&<div style={{textAlign:"center",padding:30,color:"#94a3b8"}}>⏳ Searching {stk}...</div>}
+            {!sload&&sres.length>0&&<div>
+              {sinfo&&<div style={{display:"flex",alignItems:"center",gap:10,padding:"10px 12px",background:"#f8fafc",borderRadius:8,border:"1px solid #e2e8f0",marginBottom:10}}>
+                <span style={{fontSize:16,fontWeight:700}}>{stk}</span>
+                <span style={{fontSize:14,fontWeight:600}}>{fp(sinfo.price)}</span>
+                <span style={{fontSize:12,fontWeight:600,color:sinfo.change>0?"#16a34a":"#dc2626"}}>{sinfo.change>0?"+":""}{sinfo.change.toFixed(2)}%</span>
+                <span style={{fontSize:10,color:"#94a3b8",marginLeft:"auto"}}>{sres.length} flows</span>
+              </div>}
+              {sres.map(function(f,i){var dc=f.dt===0?"#dc2626":f.dt<=1?"#d97706":"#2563eb";var pc=f.pr>=100000?"#dc2626":f.pr>=50000?"#d97706":"#16a34a";
+                return <div key={i} style={{display:"flex",alignItems:"center",gap:4,padding:"5px 6px",background:i%2?"#fff":"#f8fafc",borderRadius:3,marginBottom:1,borderLeft:"3px solid "+(f.ty==="CALL"?"#16a34a":"#dc2626")}}>
+                  <span style={{padding:"2px 5px",borderRadius:3,fontSize:9,fontWeight:700,minWidth:34,textAlign:"center",background:f.ty==="CALL"?"#16a34a":"#dc2626",color:"#fff"}}>{f.ty}</span>
+                  <span style={{fontWeight:600,minWidth:50}}>{f.st}</span>
+                  <span style={{color:"#64748b",fontSize:9,minWidth:80}}>{f.ex}</span>
+                  <span style={{color:dc,fontWeight:700,fontSize:9,minWidth:28}}>{f.dt}d</span>
+                  <span style={{fontWeight:700,color:pc,flex:1,textAlign:"right",fontSize:11}}>{fP(f.pr)}</span>
+                </div>;})}
+            </div>}
+            {!sload&&stk&&sres.length===0&&<div style={{textAlign:"center",padding:20,color:"#94a3b8"}}>No unusual activity for <b>{stk}</b>{!apiKey&&<><br/>Connect API first</>}</div>}
+            {/* Market flow */}
+            <div style={{borderTop:"1px solid #e2e8f0",marginTop:14,paddingTop:10}}>
+              <div style={{fontSize:10,color:"#94a3b8",letterSpacing:1.5,textTransform:"uppercase",marginBottom:8}}>Market Flow</div>
+              {fflow.map(function(f,i){var dc=f.dt===0?"#dc2626":f.dt<=1?"#d97706":"#2563eb";var pc=f.pr>=100000?"#dc2626":f.pr>=25000?"#d97706":"#16a34a";
+                return <div key={i} style={{display:"flex",alignItems:"center",gap:5,padding:"5px 6px",background:i%2?"#fff":"#f8fafc",borderRadius:3,marginBottom:1}}>
+                  <span style={{padding:"2px 5px",borderRadius:3,fontSize:9,fontWeight:700,minWidth:34,textAlign:"center",background:f.ty==="CALL"?"#16a34a":"#dc2626",color:"#fff"}}>{f.ty}</span>
+                  <span style={{fontWeight:600,minWidth:42}}>{f.tk}</span><span style={{color:"#64748b"}}>{f.st}</span><span style={{color:"#64748b",fontSize:9,flex:1}}>{f.ex}</span>
+                  <span style={{color:dc,fontWeight:700,fontSize:9}}>{f.dt}d</span><span style={{fontWeight:700,color:pc}}>{fP(f.pr)}</span>
+                </div>;})}
+              {fflow.length===0&&<div style={{textAlign:"center",padding:20,color:"#94a3b8"}}>No flows</div>}
+            </div>
+          </div>}
+        </div>
+
+        {/* RIGHT PANEL */}
+        <div style={{width:340,overflowY:"auto",background:"#f8fafc",flexShrink:0,borderLeft:"1px solid #e2e8f0"}}>
+          <div style={{display:"flex",borderBottom:"1px solid #e2e8f0"}}>
+            {["Flow","AI Agent","Levels"].map(function(tb){return <button key={tb} onClick={function(){setFtab(tb);}} style={{flex:1,padding:"7px 0",border:"none",background:"transparent",fontSize:10,fontWeight:600,color:ftab===tb?"#0f172a":"#94a3b8",borderBottom:"2px solid "+(ftab===tb?"#2563eb":"transparent"),fontFamily:"inherit"}}>{tb}</button>;})}
+          </div>
+          {ftab==="Flow"&&<div>
+            <div style={{display:"flex",gap:2,padding:"5px 8px",borderBottom:"1px solid #e2e8f0"}}>
+              {DTE_OPTS.map(function(d){return <button key={d.l} onClick={function(){setDte(d.v);}} style={{padding:"2px 6px",borderRadius:16,border:"none",fontSize:8,fontWeight:600,background:dte===d.v?"#2563eb":"#e2e8f0",color:dte===d.v?"#fff":"#64748b"}}>{d.l}</button>;})}
+            </div>
+            {fflow.map(function(f,i){var dc=f.dt===0?"#dc2626":f.dt<=1?"#d97706":"#2563eb";var pc=f.pr>=100000?"#dc2626":f.pr>=25000?"#d97706":"#16a34a";
+              return <div key={i} style={{display:"flex",alignItems:"center",gap:5,padding:"5px 8px",borderBottom:"1px solid #f1f5f9",background:i%2?"#fff":"#f8fafc"}}>
+                <span style={{padding:"2px 6px",borderRadius:3,fontSize:9,fontWeight:700,minWidth:34,textAlign:"center",background:f.ty==="CALL"?"#16a34a":"#dc2626",color:"#fff"}}>{f.ty}</span>
+                <div style={{flex:1,minWidth:0}}><div style={{fontSize:10,fontWeight:600,display:"flex",alignItems:"center",gap:4}}><span>{f.tk} {f.st} {f.ex}</span><span style={{fontSize:7,padding:"0 3px",borderRadius:3,background:dc+"18",color:dc,fontWeight:700}}>{f.dt}d</span></div></div>
+                <span style={{fontSize:11,fontWeight:700,color:pc}}>{fP(f.pr)}</span>
+              </div>;})}
+            {fflow.length===0&&<div style={{textAlign:"center",padding:20,color:"#94a3b8"}}>No flows</div>}
+          </div>}
+          {ftab==="AI Agent"&&<div style={{padding:10}}>
+            <div style={{background:"#fff",borderRadius:7,padding:10,border:"1px solid #e2e8f0",marginBottom:8}}>
+              <div style={{fontSize:9,color:"#94a3b8",letterSpacing:1.5,marginBottom:5,textTransform:"uppercase"}}>Top Flows</div>
+              {fflow.filter(function(f){return f.pr>=50000;}).slice(0,8).map(function(f,i){return <div key={i} style={{fontSize:10,marginBottom:3}}><span style={{color:f.ty==="CALL"?"#16a34a":"#dc2626",fontWeight:600}}>{f.tk} {f.st}{f.ty[0]}</span> {fP(f.pr)}</div>;})}
+            </div>
+            <div style={{background:"#fff",borderRadius:7,padding:10,border:"1px solid #e2e8f0"}}>
+              <div style={{display:"flex",alignItems:"center",gap:8}}>
+                <div style={{fontSize:24,fontWeight:700,color:tideCol}}>{curTide==="BULLISH"?78:curTide==="BEARISH"?28:50}</div>
+                <div style={{fontSize:11,color:tideCol,fontWeight:600}}>{curTide}</div>
+              </div>
+              <div style={{marginTop:6,height:5,background:"#e2e8f0",borderRadius:3}}><div style={{height:"100%",width:(curTide==="BULLISH"?78:curTide==="BEARISH"?28:50)+"%",background:"linear-gradient(90deg,#dc2626,#d97706,#16a34a)",borderRadius:3}}/></div>
+            </div>
+          </div>}
+          {ftab==="Levels"&&(function(){
+            var strikes=getStrikes(active);var king=getKing(strikes);var spot=px[active]?px[active].p:0;
+            return <div style={{padding:10,display:"flex",flexDirection:"column",gap:4}}>
+              {strikes.slice(0,16).map(function(d,i){var isK=d.strike===king;
+                return <div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"5px 8px",background:isK?"#fef3c7":"#fff",borderRadius:5,border:"1px solid "+(isK?"#d9770630":"#e2e8f0")}}>
+                  <div><span style={{fontWeight:600,color:isK?"#d97706":d.strike>spot?"#7c3aed":"#dc2626",fontSize:11}}>{d.strike}</span>{isK&&<span style={{fontSize:7,color:"#d97706",marginLeft:4,fontWeight:700}}>★</span>}</div>
+                  <span style={{fontSize:10,color:(d.gex||0)>=0?"#16a34a":"#dc2626",fontWeight:600}}>{fN(d.gex||0)}</span>
+                </div>;})}
+            </div>;
+          })()}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
